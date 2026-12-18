@@ -27,7 +27,7 @@
   .wrap{max-width:520px;margin:0 auto;padding:34px 18px 48px}
   .hero{text-align:center;margin-bottom:22px}
   .icon{width:96px;height:96px;border-radius:24px;display:block;margin:0 auto 14px;
-    box-shadow:0 10px 26px rgba(0,0,0,.28);border:1px solid var(--line)}
+    box-shadow:0 10px 26px rgba(0,0,0,.28);border:1px solid var(--line);user-select:none;-webkit-user-select:none}
   h1{margin:0;font-size:30px;letter-spacing:.2px}
   .sub{margin:6px 0 0;color:var(--tx2);font-size:14.5px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;
@@ -37,8 +37,21 @@
     color:var(--btn-tx);border:0;border-radius:14px;padding:16px 18px;transition:transform .12s,opacity .2s}
   .btn:active{transform:scale(.99)}
   .btn[hidden]{display:none}
-  .btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent);
-    font-size:15px;font-weight:700;padding:11px 14px;margin-top:12px}
+  .actions{display:flex;gap:10px;align-items:stretch}
+  .actions > *{flex:1;min-width:0}
+  .btn.stats-toggle{background:transparent;color:var(--accent);border:1px solid var(--accent);
+    font-size:15px;font-weight:700;padding:12px 8px;cursor:pointer;font-family:inherit}
+  .stats-panel{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+  .stats-panel[hidden],.stats-content[hidden]{display:none}
+  .stats-status,.stats-updated{margin:0;color:var(--tx2);font-size:13.5px;text-align:center}
+  .stats-total{margin:0 0 12px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--accent) 10%,transparent);
+    color:var(--tx);text-align:center;font-size:16px}
+  .stats-total strong{display:block;color:var(--accent);font-size:25px;line-height:1.35}
+  .stats-list{list-style:none;padding:0;margin:0 0 10px}
+  .stats-list li{display:flex;justify-content:space-between;gap:12px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:14px}
+  .stats-list li:last-child{border-bottom:0}
+  .stats-list .release-name{color:var(--tx);overflow-wrap:anywhere}
+  .stats-list .release-count{color:var(--accent);font-weight:800;white-space:nowrap}
   .meta{margin:12px 0 0;text-align:center;color:var(--tx2);font-size:14px}
   .meta b{color:var(--tx);font-weight:700}
   .pill{display:inline-block;background:color-mix(in srgb,var(--accent) 16%,transparent);
@@ -67,8 +80,19 @@
 
   <main class="card">
     <div class="pill" id="pill" hidden>آخر إصدار</div>
-    <a class="btn" id="dl" href="#" hidden>حمّل البرنامج</a>
+    <div class="actions">
+      <a class="btn" id="dl" href="#" hidden>حمّل البرنامج</a>
+      <button class="btn stats-toggle" id="stats-toggle" type="button" aria-expanded="false" aria-controls="stats-panel" hidden>الإحصائيات</button>
+    </div>
     <p class="meta" id="meta" aria-live="polite">بندوّر على آخر إصدار…</p>
+    <section class="stats-panel" id="stats-panel" aria-live="polite" hidden>
+      <p class="stats-status" id="stats-status">اضغط «الإحصائيات» لعرض الأرقام.</p>
+      <div class="stats-content" id="stats-content" hidden>
+        <p class="stats-total">إجمالي تحميلات ملفات الإصدارات<strong id="stats-total">0</strong></p>
+        <ul class="stats-list" id="stats-list"></ul>
+        <p class="stats-updated" id="stats-updated"></p>
+      </div>
+    </section>
     <a class="btn ghost" id="rel" href="#" hidden>صفحة الإصدارات على GitHub</a>
   </main>
 
@@ -93,7 +117,14 @@
 (function () {
   var API = 'https://api.github.com';
   var dl = document.getElementById('dl'), meta = document.getElementById('meta'),
-      rel = document.getElementById('rel'), pill = document.getElementById('pill');
+      rel = document.getElementById('rel'), pill = document.getElementById('pill'),
+      statsToggle = document.getElementById('stats-toggle'),
+      statsPanel = document.getElementById('stats-panel'),
+      statsStatus = document.getElementById('stats-status'),
+      statsContent = document.getElementById('stats-content'),
+      statsTotal = document.getElementById('stats-total'),
+      statsList = document.getElementById('stats-list'),
+      statsUpdated = document.getElementById('stats-updated');
 
   function esc(t) {
     return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) {
@@ -140,6 +171,125 @@
   }
 
   var REPO = detectRepo();
+  var statsLoaded = false, statsLoading = false;
+  var appIcon = document.querySelector('.hero .icon');
+  var titleTapCount = 0, titleTapStart = 0, titleTapTimer = null;
+  appIcon.addEventListener('click', function () {
+    var now = Date.now();
+    if (!titleTapCount || now - titleTapStart > 2000) {
+      if (titleTapTimer) clearTimeout(titleTapTimer);
+      titleTapTimer = null;
+      titleTapCount = 0;
+      titleTapStart = now;
+    }
+    titleTapCount++;
+    if (titleTapCount === 3) {
+      titleTapCount = 0;
+      titleTapStart = 0;
+      if (titleTapTimer) clearTimeout(titleTapTimer);
+      titleTapTimer = null;
+      statsToggle.hidden = !statsToggle.hidden;
+      if (statsToggle.hidden) {
+        statsPanel.hidden = true;
+        statsToggle.setAttribute('aria-expanded', 'false');
+      }
+      return;
+    }
+    if (!titleTapTimer) {
+      titleTapTimer = setTimeout(function () {
+        titleTapCount = 0;
+        titleTapStart = 0;
+        titleTapTimer = null;
+      }, 2000);
+    }
+  });
+
+  function showStatsError(message) {
+    statsContent.hidden = true;
+    statsStatus.textContent = message;
+  }
+  function formatCount(n) {
+    try { return new Intl.NumberFormat('ar-EG').format(n); }
+    catch (e) { return String(n); }
+  }
+  function formatCheckedAt(date) {
+    try {
+      return new Intl.DateTimeFormat('ar-EG', { day:'numeric', month:'long', year:'numeric', hour:'numeric', minute:'2-digit' }).format(date);
+    } catch (e) { return date.toLocaleString(); }
+  }
+  function renderStats(releases) {
+    var total = 0, items = [], i, j, r, assets, count, name, li, label, value;
+    if (!Array.isArray(releases)) throw new Error('invalid');
+    for (i = 0; i < releases.length; i++) {
+      r = releases[i] || {};
+      assets = r.assets;
+      if (!Array.isArray(assets)) throw new Error('invalid');
+      count = 0;
+      for (j = 0; j < assets.length; j++) {
+        var downloads = assets[j] && assets[j].download_count;
+        if (typeof downloads !== 'number' || !isFinite(downloads) || downloads < 0 || Math.floor(downloads) !== downloads) throw new Error('invalid');
+        count += downloads;
+      }
+      total += count;
+      name = String(r.tag_name || r.name || 'إصدار بدون رقم');
+      items.push({ name:name, count:count });
+    }
+    statsTotal.textContent = formatCount(total);
+    statsList.textContent = '';
+    for (i = 0; i < items.length; i++) {
+      li = document.createElement('li');
+      label = document.createElement('span'); label.className = 'release-name'; label.textContent = items[i].name;
+      value = document.createElement('span'); value.className = 'release-count'; value.textContent = formatCount(items[i].count) + ' تحميل';
+      li.appendChild(label); li.appendChild(value); statsList.appendChild(li);
+    }
+    if (!items.length) {
+      li = document.createElement('li'); li.className = 'release-name'; li.textContent = 'لا توجد إصدارات منشورة حتى الآن.'; statsList.appendChild(li);
+    }
+    statsUpdated.textContent = 'آخر تحديث للأرقام: ' + formatCheckedAt(new Date());
+    statsStatus.textContent = '';
+    statsContent.hidden = false;
+    statsLoaded = true;
+  }
+  function requestStatsPage(page, collected) {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', API + '/repos/' + REPO + '/releases?per_page=100&page=' + page, true);
+    xhr.timeout = 15000;
+    xhr.setRequestHeader('Accept', 'application/vnd.github+json');
+    xhr.onload = function () {
+      var remaining = xhr.getResponseHeader('X-RateLimit-Remaining');
+      var errorText = String(xhr.responseText || '').toLowerCase();
+      if (xhr.status === 429 || (xhr.status === 403 && (remaining === '0' || errorText.indexOf('rate limit') !== -1 || errorText.indexOf('secondary rate') !== -1))) {
+        statsLoading = false; showStatsError('GitHub حدّ الطلبات مؤقتًا. جرّب بعد شوية.'); return;
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        statsLoading = false; showStatsError('تعذّر جلب الأرقام من GitHub؛ لم نعرض أرقامًا غير مؤكدة.'); return;
+      }
+      var pageItems;
+      try { pageItems = JSON.parse(xhr.responseText); }
+      catch (e) { statsLoading = false; showStatsError('وصلت بيانات غير مفهومة من GitHub؛ لم نعرض أرقامًا غير مؤكدة.'); return; }
+      if (!Array.isArray(pageItems)) { statsLoading = false; showStatsError('بيانات GitHub غير مكتملة؛ لم نعرض أرقامًا غير مؤكدة.'); return; }
+      collected = collected.concat(pageItems);
+      if (pageItems.length === 100) { requestStatsPage(page + 1, collected); return; }
+      try { renderStats(collected); statsLoading = false; }
+      catch (e) { statsLoading = false; showStatsError('بيانات التحميل غير مكتملة؛ لم نعرض أرقامًا غير مؤكدة.'); }
+    };
+    xhr.onerror = function () { statsLoading = false; showStatsError('تعذّر الاتصال بـ GitHub؛ تحقق من الإنترنت وحاول مرة أخرى.'); };
+    xhr.ontimeout = function () { statsLoading = false; showStatsError('استغرق جلب الأرقام وقتًا طويلًا؛ حاول مرة أخرى.'); };
+    xhr.send();
+  }
+  statsToggle.addEventListener('click', function () {
+    var open = statsPanel.hidden;
+    statsPanel.hidden = !open;
+    statsToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) return;
+    if (!REPO) { showStatsError('الصفحة دي لسه مش مربوطة بريبو GitHub.'); return; }
+    if (statsLoaded || statsLoading) return;
+    statsLoading = true;
+    statsContent.hidden = true;
+    statsStatus.textContent = 'بنجمع أرقام التحميلات…';
+    requestStatsPage(1, []);
+  });
+
   if (!REPO) {
     meta.textContent = 'الصفحة دي لسه مش مربوطة بريبو GitHub.';
     return;
